@@ -1,28 +1,41 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
-import shutil
 import base64
 import tempfile
 import os
 import json
 import sqlite3
+import logging
 from datetime import datetime, timezone
 from PIL import Image
 import io
 
 import asyncio
+from contextlib import asynccontextmanager
 import threading
 
 from scraper import scrape_profile, get_cached_images
-from analyzer import analyze_photos, analyze_stories, analyze_feed_profile, get_feed_profile
+from analyzer import analyze_stories, analyze_feed_profile, get_feed_profile, is_valid_profile, FeedProfileError
+import pipeline
+import vibe
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("ig-editor")
 
 # Track feed profile analysis state
 _feed_profile_status = {"running": False, "error": None}
+_feed_profile_lock = threading.Lock()
 
-app = FastAPI(title="IG Editor")
+@asynccontextmanager
+async def lifespan(_app):
+    yield
+    await pipeline.close_client()
+
+
+app = FastAPI(title="IG Editor", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -63,6 +76,7 @@ def init_db():
             photo_index INTEGER NOT NULL,
             thumbnail_b64 TEXT NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS idx_thumbnails_analysis ON analysis_thumbnails(analysis_id, photo_index);
         CREATE TABLE IF NOT EXISTS feed_profiles (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             created_at TEXT NOT NULL,
@@ -71,14 +85,53 @@ def init_db():
             profile_json TEXT NOT NULL
         );
     """)
+    vibe.init_tables(conn)
     # Migration: add analysis_type column if missing
     try:
         conn.execute("ALTER TABLE analyses ADD COLUMN analysis_type TEXT NOT NULL DEFAULT 'feed'")
-        conn.commit()
-    except Exception:
+    except sqlite3.OperationalError:
         pass  # column already exists
+    # Migration: keep the on-disk profile usable as a snapshot when the table has none.
+    has_snapshot = conn.execute("SELECT 1 FROM feed_profiles LIMIT 1").fetchone()
+    file_profile = get_feed_profile()
+    if not has_snapshot and is_valid_profile(file_profile):
+        _insert_snapshot(conn, file_profile)
     conn.commit()
     conn.close()
+
+
+def _insert_snapshot(conn, profile: dict):
+    conn.execute(
+        "INSERT INTO feed_profiles (created_at, score, photo_count, profile_json) VALUES (?, ?, ?, ?)",
+        (
+            profile.get("_generated_at", datetime.now(timezone.utc).isoformat()),
+            profile.get("score"),
+            profile.get("_photo_count", 0),
+            json.dumps(profile, ensure_ascii=False),
+        ),
+    )
+
+
+def _row_to_snapshot(row) -> dict | None:
+    if row is None:
+        return None
+    profile = json.loads(row["profile_json"])
+    if not is_valid_profile(profile) or not row["photo_count"]:
+        return None
+    return {"id": row["id"], "created_at": row["created_at"], "photo_count": row["photo_count"], "profile": profile}
+
+
+def get_snapshot(conn, snapshot_id: int | None = None) -> dict | None:
+    """Return the requested snapshot, or the latest valid one."""
+    if snapshot_id is not None:
+        return _row_to_snapshot(conn.execute(
+            "SELECT * FROM feed_profiles WHERE id = ?", (snapshot_id,)
+        ).fetchone())
+    for row in conn.execute("SELECT * FROM feed_profiles ORDER BY id DESC LIMIT 20"):
+        snapshot = _row_to_snapshot(row)
+        if snapshot:
+            return snapshot
+    return None
 
 
 init_db()
@@ -86,43 +139,38 @@ init_db()
 
 def _run_feed_profile_bg():
     """Run feed profile analysis in a background thread."""
+    if not _feed_profile_lock.acquire(blocking=False):
+        return
     _feed_profile_status["running"] = True
     _feed_profile_status["error"] = None
     try:
         photos = get_cached_images()
-        if photos:
-            profile = analyze_feed_profile(photos)
-            # Save to history DB
-            conn = get_db()
-            try:
-                conn.execute(
-                    "INSERT INTO feed_profiles (created_at, score, photo_count, profile_json) VALUES (?, ?, ?, ?)",
-                    (
-                        profile.get("_generated_at", datetime.now(timezone.utc).isoformat()),
-                        profile.get("score"),
-                        profile.get("_photo_count", len(photos)),
-                        json.dumps(profile, ensure_ascii=False),
-                    ),
-                )
-                conn.commit()
-            finally:
-                conn.close()
+        if not photos:
+            raise FeedProfileError("No hay fotos del feed. Actualizá el feed primero.")
+        profile = analyze_feed_profile(photos)
+        conn = get_db()
+        try:
+            _insert_snapshot(conn, profile)
+            conn.commit()
+        finally:
+            conn.close()
     except Exception as e:
         _feed_profile_status["error"] = str(e)
-        print(f"[feed-profile] Background error: {e}")
+        log.warning("[feed-profile] Background error: %s", e)
     finally:
         _feed_profile_status["running"] = False
+        _feed_profile_lock.release()
 
 
 @app.post("/scrape")
 async def scrape():
     try:
-        images = scrape_profile()
-        # Auto-trigger feed profile analysis in background
-        threading.Thread(target=_run_feed_profile_bg, daemon=True).start()
-        return {"status": "ok", "count": len(images), "images": images, "feed_profile_started": True}
+        images = await asyncio.to_thread(scrape_profile)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    # Auto-trigger feed profile analysis in background
+    threading.Thread(target=_run_feed_profile_bg, daemon=True).start()
+    return {"status": "ok", "count": len(images), "images": images, "feed_profile_started": True}
 
 
 @app.post("/feed-profile")
@@ -136,10 +184,15 @@ async def trigger_feed_profile():
 
 @app.get("/feed-profile")
 async def read_feed_profile():
-    """Get the saved feed profile and current status."""
-    profile = get_feed_profile()
+    """Get the latest valid feed profile snapshot and current status."""
+    conn = get_db()
+    try:
+        snapshot = get_snapshot(conn)
+    finally:
+        conn.close()
     return {
-        "profile": profile,
+        "profile": snapshot["profile"] if snapshot else None,
+        "snapshot_id": snapshot["id"] if snapshot else None,
         "running": _feed_profile_status["running"],
         "error": _feed_profile_status["error"],
     }
@@ -147,100 +200,208 @@ async def read_feed_profile():
 
 @app.get("/feed-profile-history")
 async def feed_profile_history():
-    """Get all historical feed profiles for trend tracking."""
+    """Get all valid historical feed profiles for trend tracking."""
     conn = get_db()
     try:
-        rows = conn.execute(
-            "SELECT id, created_at, score, photo_count, profile_json FROM feed_profiles ORDER BY created_at ASC"
-        ).fetchall()
-        return {
-            "history": [
-                {
+        rows = conn.execute("SELECT * FROM feed_profiles ORDER BY created_at ASC").fetchall()
+        history = []
+        for r in rows:
+            snapshot = _row_to_snapshot(r)
+            if snapshot:
+                history.append({
                     "id": r["id"],
                     "created_at": r["created_at"],
                     "score": r["score"],
                     "photo_count": r["photo_count"],
-                    "profile": json.loads(r["profile_json"]),
-                }
-                for r in rows
-            ]
-        }
+                    "profile": snapshot["profile"],
+                })
+        return {"history": history}
     finally:
         conn.close()
+
+
+_thumb_cache: dict[str, tuple[float, str]] = {}
+
+
+def _cached_thumbnail(path: str) -> str:
+    mtime = os.path.getmtime(path)
+    cached = _thumb_cache.get(path)
+    if cached and cached[0] == mtime:
+        return cached[1]
+    with Image.open(path) as img:
+        img.thumbnail((600, 600), Image.LANCZOS)
+        buf = io.BytesIO()
+        img.convert("RGB").save(buf, format="JPEG", quality=82)
+    data = f"data:image/jpeg;base64,{base64.b64encode(buf.getvalue()).decode()}"
+    _thumb_cache[path] = (mtime, data)
+    return data
 
 
 @app.get("/profile-cache")
 async def profile_cache():
     images = get_cached_images()
-    result = []
-    for path in images:
-        with open(path, "rb") as f:
-            img = Image.open(f)
-            img.thumbnail((600, 600), Image.LANCZOS)
-            buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=82)
-            b64 = base64.b64encode(buf.getvalue()).decode()
-        result.append({
-            "path": path,
-            "filename": os.path.basename(path),
-            "data": f"data:image/jpeg;base64,{b64}"
-        })
-    return {"images": result}
+    thumbs = await asyncio.gather(*(asyncio.to_thread(_cached_thumbnail, p) for p in images))
+    return {"images": [
+        {"path": p, "filename": os.path.basename(p), "data": d} for p, d in zip(images, thumbs)
+    ]}
+
+
+# ── Vibe settings ─────────────────────────────────────────────────────────
+
+@app.get("/vibe")
+async def read_vibe():
+    conn = get_db()
+    try:
+        active = vibe.get_active_policy(conn)
+    finally:
+        conn.close()
+    presets = [{"key": k, **v} for k, v in vibe.PRESETS.items()]
+    return {"active": active, "presets": presets, "rubric": vibe.RUBRIC}
+
+
+@app.post("/vibe/preview")
+async def preview_vibe(data: dict):
+    """Turn a preset and/or custom description into structured guidance for the owner to review."""
+    preset = data.get("preset") or None
+    custom_text = (data.get("custom_text") or "").strip()
+    if preset is not None and preset not in vibe.PRESETS:
+        raise HTTPException(status_code=400, detail="Preset desconocido")
+    if len(custom_text) > vibe.MAX_CUSTOM_TEXT:
+        raise HTTPException(status_code=400, detail=f"La descripción no puede superar {vibe.MAX_CUSTOM_TEXT} caracteres")
+    if not preset and not custom_text:
+        raise HTTPException(status_code=400, detail="Elegí un preset o escribí tu vibe")
+    base = {k: vibe.PRESETS[preset][k] for k in vibe.GUIDANCE_FIELDS} if preset else None
+    if not custom_text:
+        return {"preset": preset, "custom_text": "", "guidance": base}
+    try:
+        raw = await pipeline.call_openclaw(pipeline.vibe_normalization_content(base, custom_text), max_tokens=1500)
+        guidance = vibe.normalize_guidance(raw)
+    except (pipeline.AnalysisError, vibe.PolicyError) as e:
+        raise HTTPException(status_code=502, detail=f"No se pudo interpretar tu vibe: {e}")
+    return {"preset": preset, "custom_text": custom_text, "guidance": guidance}
+
+
+@app.post("/vibe")
+async def save_vibe(data: dict):
+    try:
+        policy = vibe.build_policy(data.get("preset") or None, data.get("custom_text") or "", data.get("guidance") or {})
+    except vibe.PolicyError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    conn = get_db()
+    try:
+        return vibe.save_policy(conn, policy)
+    finally:
+        conn.close()
+
+
+# ── Analysis ──────────────────────────────────────────────────────────────
+
+async def _read_uploads(photos: list[UploadFile], limit: int, max_side: int) -> list[bytes]:
+    if not 1 <= len(photos) <= limit:
+        raise HTTPException(status_code=400, detail=f"Subí entre 1 y {limit} fotos")
+    raw = []
+    for photo in photos:
+        data = await photo.read(pipeline.MAX_UPLOAD_BYTES + 1)
+        if len(data) > pipeline.MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"'{photo.filename}' supera los 25 MB")
+        raw.append(data)
+    results = await asyncio.gather(
+        *(asyncio.to_thread(pipeline.prepare_image, data, max_side) for data in raw),
+        return_exceptions=True,
+    )
+    for photo, result in zip(photos, results):
+        if isinstance(result, pipeline.UploadImageError):
+            raise HTTPException(status_code=400, detail=f"'{photo.filename}': {result}")
+        if isinstance(result, Exception):
+            raise result
+    return results
+
+
+def _parse_reuse(reuse: str | None, count: int) -> dict[int, dict]:
+    if not reuse:
+        return {}
+    try:
+        items = json.loads(reuse)
+        recs = {}
+        for item in items:
+            index = int(item["photo_index"])
+            if not 1 <= index <= count:
+                raise ValueError("photo_index fuera de rango")
+            recs[index] = pipeline.validate_photo(item, index)
+        return recs
+    except (ValueError, KeyError, TypeError, pipeline.AnalysisError) as e:
+        raise HTTPException(status_code=400, detail=f"Resultados previos inválidos: {e}")
 
 
 @app.post("/analyze")
-async def analyze(photos: list[UploadFile] = File(...)):
-    if len(photos) > 10:
-        raise HTTPException(status_code=400, detail="Max 10 photos")
-
-    # Save uploaded photos to temp
-    temp_paths = []
+async def analyze(
+    photos: list[UploadFile] = File(...),
+    policy_id: int | None = Form(None),
+    snapshot_id: int | None = Form(None),
+    reuse: str | None = Form(None),
+):
+    """Stream NDJSON progress events, ending with the full result or an error."""
+    conn = get_db()
     try:
-        for photo in photos:
-            suffix = Path(photo.filename).suffix or ".jpg"
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix, dir=str(UPLOADS_DIR))
-            content = await photo.read()
-            tmp.write(content)
-            tmp.close()
-            temp_paths.append(tmp.name)
-
-        profile_photos = get_cached_images()
-        result = analyze_photos(temp_paths, profile_photos)
-        return result
-
+        policy = vibe.get_policy(conn, policy_id) if policy_id else vibe.get_active_policy(conn)
+        snapshot = get_snapshot(conn, snapshot_id)
     finally:
-        for p in temp_paths:
-            try:
-                os.unlink(p)
-            except:
-                pass
+        conn.close()
+    if policy is None:
+        raise HTTPException(status_code=409, detail={"code": "no_vibe", "message": "Elegí tu vibe en Perfil antes de analizar."})
+    if snapshot is None:
+        raise HTTPException(status_code=409, detail={"code": "no_snapshot", "message": "No hay un perfil del feed válido. Actualizá el perfil antes de analizar."})
+
+    images = await _read_uploads(photos, pipeline.MAX_FEED_PHOTOS, pipeline.ANALYSIS_SIDE)
+    reused = _parse_reuse(reuse, len(images))
+    feed_paths = get_cached_images()
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def on_event(event: dict):
+        await queue.put(event)
+
+    async def run():
+        try:
+            result = await pipeline.analyze_feed(images, policy, snapshot, feed_paths, reused, on_event)
+            await queue.put({"type": "result", "result": result})
+        except Exception as e:
+            log.exception("Feed analysis crashed")
+            await queue.put({"type": "error", "error": f"Error inesperado: {e}"})
+
+    async def stream():
+        task = asyncio.create_task(run())
+        try:
+            yield json.dumps({"type": "start", "photo_count": len(images), "reused": sorted(reused)}) + "\n"
+            while True:
+                event = await queue.get()
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+                if event["type"] in ("result", "error"):
+                    break
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @app.post("/analyze-stories")
 async def analyze_story_photos(photos: list[UploadFile] = File(...)):
-    if len(photos) > 5:
-        raise HTTPException(status_code=400, detail="Max 5 photos for stories")
-
+    images = await _read_uploads(photos, pipeline.MAX_STORY_PHOTOS, 1600)
     temp_paths = []
     try:
-        for photo in photos:
-            suffix = Path(photo.filename).suffix or ".jpg"
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix, dir=str(UPLOADS_DIR))
-            content = await photo.read()
-            tmp.write(content)
-            tmp.close()
-            temp_paths.append(tmp.name)
-
-        profile_photos = get_cached_images()
-        result = analyze_stories(temp_paths, profile_photos)
-        return result
-
+        for data in images:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg", dir=str(UPLOADS_DIR)) as tmp:
+                tmp.write(data)
+                temp_paths.append(tmp.name)
+        return await asyncio.to_thread(analyze_stories, temp_paths, get_cached_images())
     finally:
         for p in temp_paths:
             try:
                 os.unlink(p)
-            except:
+            except OSError:
                 pass
+
+
 @app.post("/analyses")
 async def save_analysis(data: dict):
     """Save an analysis result with photo thumbnails."""
@@ -249,6 +410,8 @@ async def save_analysis(data: dict):
     analysis_type = data.get("type", "feed")
     if not result_json:
         raise HTTPException(status_code=400, detail="Missing result")
+    if result_json.get("complete") is False:
+        raise HTTPException(status_code=409, detail="El análisis está incompleto; reintentá las fotos fallidas antes de guardar")
 
     conn = get_db()
     try:
@@ -274,21 +437,24 @@ async def list_analyses():
     conn = get_db()
     try:
         rows = conn.execute(
-            "SELECT id, created_at, photo_count FROM analyses ORDER BY id DESC"
+            "SELECT id, created_at, photo_count, analysis_type FROM analyses ORDER BY id DESC"
         ).fetchall()
-        result = []
-        for row in rows:
-            thumbs = conn.execute(
-                "SELECT photo_index, thumbnail_b64 FROM analysis_thumbnails WHERE analysis_id = ? ORDER BY photo_index LIMIT 3",
-                (row["id"],),
-            ).fetchall()
-            result.append({
-                "id": row["id"],
-                "created_at": row["created_at"],
-                "photo_count": row["photo_count"],
-                "analysis_type": row["analysis_type"] if "analysis_type" in row.keys() else "feed",
-                "preview_thumbnails": [{"photo_index": t["photo_index"], "data": t["thumbnail_b64"]} for t in thumbs],
-            })
+        previews: dict[int, list] = {}
+        for t in conn.execute("""
+            SELECT analysis_id, photo_index, thumbnail_b64 FROM (
+                SELECT analysis_id, photo_index, thumbnail_b64,
+                       ROW_NUMBER() OVER (PARTITION BY analysis_id ORDER BY photo_index) AS n
+                FROM analysis_thumbnails
+            ) WHERE n <= 3
+        """):
+            previews.setdefault(t["analysis_id"], []).append({"photo_index": t["photo_index"], "data": t["thumbnail_b64"]})
+        result = [{
+            "id": row["id"],
+            "created_at": row["created_at"],
+            "photo_count": row["photo_count"],
+            "analysis_type": row["analysis_type"],
+            "preview_thumbnails": previews.get(row["id"], []),
+        } for row in rows]
         return {"analyses": result}
     finally:
         conn.close()
@@ -345,7 +511,7 @@ if static_path.exists():
     @app.get("/{full_path:path}")
     async def spa(full_path: str):
         # Don't intercept API routes
-        api_prefixes = ("scrape", "profile-cache", "analyze", "analyze-stories", "analyses", "feed-profile", "feed-profile-history")
+        api_prefixes = ("scrape", "profile-cache", "analyze", "analyze-stories", "analyses", "feed-profile", "feed-profile-history", "vibe")
         if full_path.split("/")[0] in api_prefixes:
             raise HTTPException(status_code=404, detail="Not found")
         file = static_path / full_path

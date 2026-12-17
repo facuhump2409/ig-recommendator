@@ -5,8 +5,13 @@ import httpx
 from pathlib import Path
 from PIL import Image
 import io
+from concurrent.futures import ThreadPoolExecutor
+from PIL import ImageOps
 
-OPENCLAW_URL = "http://host.docker.internal:18789/v1/chat/completions"
+OPENCLAW_URL = os.environ.get("OPENCLAW_URL", "http://host.docker.internal:18789/v1/chat/completions")
+OPENCLAW_AGENT = os.environ.get("OPENCLAW_AGENT", "openclaw/ig-editor")
+FEED_MODEL = os.environ.get("IG_FEED_MODEL", "github-copilot/gpt-6.3-astra")
+# Stories keep the gateway's default agent and model.
 MODEL = "openclaw/default"
 MAX_IMAGES = 8
 IMG_MAX_SIDE = 512
@@ -16,7 +21,7 @@ IMG_QUALITY = 70
 def encode_image(path: str) -> str:
     """Encode image as base64, resizing to keep payload manageable."""
     img = Image.open(path)
-    img = img.convert("RGB")  # ensure JPEG-compatible (no RGBA/palette)
+    img = ImageOps.exif_transpose(img).convert("RGB")  # ensure JPEG-compatible (no RGBA/palette)
     img.thumbnail((IMG_MAX_SIDE, IMG_MAX_SIDE), Image.LANCZOS)
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=IMG_QUALITY)
@@ -76,88 +81,105 @@ Sé honesto y preciso con el score. Respondé solo JSON."""
 
 
 def _call_api(messages_content: list, max_tokens: int = 2048) -> dict:
-    """Shared helper to call OpenClaw API and parse JSON response."""
-    payload = {
-        "model": MODEL,
-        "messages": [{"role": "user", "content": messages_content}],
-        "max_tokens": max_tokens,
-    }
+    """Call the lightweight ig-editor agent and parse its JSON response."""
+    headers = {"Authorization": f"Bearer {os.environ['OPENCLAW_TOKEN']}"}
+    if FEED_MODEL:
+        headers["x-openclaw-model"] = FEED_MODEL
     response = httpx.post(
         OPENCLAW_URL,
-        json=payload,
-        headers={"Authorization": f"Bearer {os.environ['OPENCLAW_TOKEN']}"},
-        timeout=120.0,
+        json={
+            "model": OPENCLAW_AGENT,
+            "messages": [{"role": "user", "content": messages_content}],
+            "max_tokens": max_tokens,
+        },
+        headers=headers,
+        timeout=150.0,
     )
     if response.status_code != 200:
-        print(f"[analyzer] API error {response.status_code}: {response.text[:500]}")
+        print(f"[analyzer] API error {response.status_code}")
     response.raise_for_status()
     output = response.json()["choices"][0]["message"]["content"].strip()
     start = output.find("{")
     end = output.rfind("}") + 1
     if start != -1 and end > start:
         return json.loads(output[start:end])
-    raise ValueError(f"Could not parse JSON from: {output[:200]}")
+    raise ValueError("Could not parse JSON from model output")
+
+
+class FeedProfileError(RuntimeError):
+    pass
+
+
+def _analyze_feed_batch(index: int, chunk: list[str]) -> tuple[dict | None, int]:
+    content = [{"type": "text", "text": FEED_BATCH_PROMPT.format(count=len(chunk))}]
+    encoded = 0
+    for path in chunk:
+        try:
+            content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{encode_image(path)}"}})
+            encoded += 1
+        except Exception as e:
+            print(f"[feed-profile] Skipping {os.path.basename(path)}: {e}")
+    if not encoded:
+        return None, 0
+    try:
+        return _call_api(content, max_tokens=2048), encoded
+    except Exception as e:
+        print(f"[feed-profile] Batch {index + 1} failed: {e}")
+        return None, 0
 
 
 def analyze_feed_profile(photo_paths: list[str]) -> dict:
-    """Analyze all feed photos in batches of 8, consolidate into one profile."""
+    """Analyze feed photos in parallel batches and consolidate them into one profile.
+
+    Raises FeedProfileError without touching the saved profile when nothing usable comes back.
+    """
     chunks = [photo_paths[i:i + MAX_IMAGES] for i in range(0, len(photo_paths), MAX_IMAGES)]
-    batch_results = []
-
-    for idx, chunk in enumerate(chunks):
-        print(f"[feed-profile] Batch {idx + 1}/{len(chunks)}: {len(chunk)} images")
-        content = [
-            {"type": "text", "text": FEED_BATCH_PROMPT.format(count=len(chunk))}
-        ]
-        for path in chunk:
-            try:
-                b64 = encode_image(path)
-                content.append({
-                    "type": "image_url",
-                    "image_url": {"url": f"data:image/jpeg;base64,{b64}"}
-                })
-            except Exception as e:
-                print(f"[feed-profile] Skipping {path}: {e}")
-
-        try:
-            result = _call_api(content, max_tokens=2048)
-            batch_results.append(result)
-        except Exception as e:
-            print(f"[feed-profile] Batch {idx + 1} failed: {e}")
-
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        outcomes = list(pool.map(lambda args: _analyze_feed_batch(*args), enumerate(chunks)))
+    batch_results = [r for r, _ in outcomes if r is not None]
+    analyzed = sum(n for r, n in outcomes if r is not None)
     if not batch_results:
-        return {"error": "All batches failed"}
+        raise FeedProfileError("No se pudo analizar ninguna foto del feed")
 
-    # Consolidation: merge batch results into unified profile (text-only call)
     if len(batch_results) == 1:
         profile = batch_results[0]
     else:
-        print(f"[feed-profile] Consolidating {len(batch_results)} batch results...")
         batches_text = "\n\n".join(
             f"--- Grupo {i+1} ---\n{json.dumps(r, ensure_ascii=False, indent=2)}"
             for i, r in enumerate(batch_results)
         )
-        consolidation_content = [{
-            "type": "text",
-            "text": FEED_CONSOLIDATION_PROMPT.format(
-                batch_count=len(batch_results),
-                batch_results=batches_text,
-            )
-        }]
         try:
-            profile = _call_api(consolidation_content, max_tokens=2048)
+            profile = _call_api([{
+                "type": "text",
+                "text": FEED_CONSOLIDATION_PROMPT.format(batch_count=len(batch_results), batch_results=batches_text),
+            }], max_tokens=2048)
         except Exception as e:
-            print(f"[feed-profile] Consolidation failed: {e}")
-            profile = batch_results[0]
+            raise FeedProfileError(f"Falló la consolidación del perfil: {e}") from e
 
-    # Save to disk
+    if not is_valid_profile(profile):
+        raise FeedProfileError("La IA devolvió un perfil incompleto")
+
     from datetime import datetime, timezone
     profile["_generated_at"] = datetime.now(timezone.utc).isoformat()
-    profile["_photo_count"] = len(photo_paths)
+    profile["_photo_count"] = analyzed
+    profile["_requested_count"] = len(photo_paths)
     FEED_PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    FEED_PROFILE_PATH.write_text(json.dumps(profile, ensure_ascii=False, indent=2))
-    print(f"[feed-profile] Saved to {FEED_PROFILE_PATH}")
+    tmp = FEED_PROFILE_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(profile, ensure_ascii=False, indent=2))
+    tmp.replace(FEED_PROFILE_PATH)
+    print(f"[feed-profile] Saved profile from {analyzed}/{len(photo_paths)} photos")
     return profile
+
+
+REQUIRED_PROFILE_KEYS = ("color_palette", "mood", "editing_style", "overall_aesthetic")
+
+
+def is_valid_profile(profile) -> bool:
+    return (
+        isinstance(profile, dict)
+        and "error" not in profile
+        and all(isinstance(profile.get(k), str) and profile[k].strip() for k in REQUIRED_PROFILE_KEYS)
+    )
 
 
 def get_feed_profile() -> dict | None:
@@ -313,174 +335,3 @@ def analyze_stories(new_photo_paths: list[str], profile_photo_paths: list[str]) 
         return {"error": f"HTTP error: {e}"}
     except json.JSONDecodeError as e:
         return {"error": f"JSON parse error: {e}"}
-
-
-
-def _get_batch_size() -> tuple[int, int]:
-    """Return (max_refs, batch_size) based on whether feed profile exists."""
-    # Always reserve 2 slots for feed visual refs
-    return 2, MAX_IMAGES - 2
-
-
-def _analyze_single_batch(new_paths: list[str], profile_photo_paths: list[str], batch_offset: int = 0) -> dict:
-    """Analyze a single batch of new photos (must fit within MAX_IMAGES)."""
-    messages_content = []
-    feed_profile = get_feed_profile()
-
-    # Reserve up to 2 slots for feed visual refs (only if they fit)
-    max_refs = min(2, max(0, MAX_IMAGES - len(new_paths)))
-    selected_profile = profile_photo_paths[:max_refs] if max_refs > 0 else []
-
-    print(f"[analyzer] Batch (offset {batch_offset}): {len(new_paths)} new + {len(selected_profile)} refs = {len(new_paths) + len(selected_profile)} images")
-
-    messages_content.append({
-        "type": "text",
-        "text": (
-            "Sos el community manager personal de @facuhump, un hombre argentino. "
-            "Hablás en español, de manera directa y sin corporativismo. "
-            "Tu objetivo es ayudarlo a mejorar su presencia en Instagram con recomendaciones "
-            "concretas y accionables."
-        )
-    })
-
-    if feed_profile:
-        profile_text = json.dumps({k: v for k, v in feed_profile.items() if not k.startswith("_")}, ensure_ascii=False, indent=2)
-        messages_content.append({
-            "type": "text",
-            "text": f"Este es el análisis completo de su feed actual (basado en {feed_profile.get('_photo_count', '?')} fotos):\n{profile_text}"
-        })
-
-    # ── NEW PHOTOS FIRST (these are what the AI must analyze) ──
-    messages_content.append({
-        "type": "text",
-        "text": f"A continuación las {len(new_paths)} fotos NUEVAS a evaluar. Cada foto tiene su photo_index indicado justo antes:"
-    })
-    for i, path in enumerate(new_paths):
-        photo_idx = batch_offset + i + 1
-        messages_content.append({"type": "text", "text": f"📷 FOTO NUEVA photo_index={photo_idx}:"})
-        try:
-            b64 = encode_image(path)
-            messages_content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-        except Exception as e:
-            print(f"[analyzer] Skipping new image {path}: {e}")
-
-    # ── FEED REFS LAST (visual context only, no analysis) ──
-    if selected_profile:
-        messages_content.append({
-            "type": "text",
-            "text": (
-                "─── CONTEXTO VISUAL DEL FEED (NO ANALIZAR) ───\n"
-                f"Las siguientes {len(selected_profile)} foto(s) son del feed ACTUAL de @facuhump. "
-                "Están acá SOLO para que veas la estética del feed y puedas evaluar si las fotos nuevas encajan. "
-                "NO les asignes photo_index, NO las incluyas en photo_recommendations, NO les des ajustes de edición."
-            )
-        })
-        for path in selected_profile:
-            try:
-                b64 = encode_image(path)
-                messages_content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
-            except Exception as e:
-                print(f"[analyzer] Skipping profile image {path}: {e}")
-
-    prompt = (
-        "Analizá SOLO las fotos NUEVAS (las que tienen 📷 FOTO NUEVA photo_index=N antes). "
-        "NO analices las fotos de referencia del feed.\n"
-        "Usá EXACTAMENTE el photo_index que aparece antes de cada foto nueva.\n\n"
-        "Respondé ÚNICAMENTE con JSON válido (sin texto extra, sin markdown).\n"
-        "Esquema esperado:\n"
-        '{\n'
-        '  "feed_aesthetic_summary": "...",\n'
-        '  "trend_analysis": "...",\n'
-        '  "posting_order": [{"photo_index": N, "position": N, "reason": "..."}],\n'
-        '  "posting_order_rationale": "...",\n'
-        '  "caption_ideas": ["...", "...", "..."],\n'
-        '  "content_ideas": [{"idea": "...", "description": "..."}],\n'
-        '  "photo_recommendations": [{"photo_index": N, "rank": N, "score": 0-100, "include": bool,\n'
-        '    "brightness": 0, "contrast": 0, "saturation": 0, "temperature": 0,\n'
-        '    "highlights": 0, "shadows": 0, "sharpness": 0,\n'
-        '    "fits_feed": bool, "fit_notes": "...", "style_description": "..."}]\n'
-        '}\n\n'
-        "Valores numéricos en escala -100 a +100 (sharpness: 0 a +100). Sé específico.\n"
-        "Sé exigente con include: si score < 70, include = false. Como máximo 5-6 con include: true.\n"
-        "posting_order: solo fotos con include: true. position 1 = próxima en subir.\n"
-        "Ordená photo_recommendations por rank (mejor primero). Respondé solo JSON."
-    )
-    if batch_offset > 0:
-        prompt = f"IMPORTANTE: Las fotos de este lote tienen photo_index empezando en {index_start}.\n\n" + prompt
-
-    messages_content.append({"type": "text", "text": prompt})
-
-    return _call_api(messages_content, max_tokens=8192)
-
-
-def _dedupe_results(result: dict, total_new: int) -> dict:
-    """Keep only one recommendation per photo_index, only for valid new photos."""
-    valid_indices = set(range(1, total_new + 1))
-    if "photo_recommendations" in result:
-        seen = set()
-        deduped = []
-        for rec in result["photo_recommendations"]:
-            idx = rec.get("photo_index")
-            if idx in valid_indices and idx not in seen:
-                seen.add(idx)
-                deduped.append(rec)
-        deduped.sort(key=lambda r: r.get("score", 0), reverse=True)
-        for i, rec in enumerate(deduped):
-            rec["rank"] = i + 1
-        result["photo_recommendations"] = deduped
-    if "posting_order" in result:
-        included = {r["photo_index"] for r in result.get("photo_recommendations", []) if r.get("include")}
-        seen = set()
-        order = []
-        for p in result["posting_order"]:
-            idx = p.get("photo_index")
-            if idx in included and idx not in seen:
-                seen.add(idx)
-                order.append(p)
-        for i, p in enumerate(order):
-            p["position"] = i + 1
-        result["posting_order"] = order
-    return result
-
-
-def analyze_photos(new_photo_paths: list[str], profile_photo_paths: list[str]) -> dict:
-    _, batch_size = _get_batch_size()
-    total_new = len(new_photo_paths)
-
-    if total_new <= batch_size:
-        try:
-            result = _analyze_single_batch(new_photo_paths, profile_photo_paths)
-            return _dedupe_results(result, total_new)
-        except httpx.HTTPStatusError as e:
-            detail = e.response.text[:500] if e.response else ""
-            return {"error": f"HTTP error: {e}", "detail": detail}
-        except httpx.HTTPError as e:
-            return {"error": f"HTTP error: {e}"}
-        except (json.JSONDecodeError, ValueError) as e:
-            return {"error": f"Parse error: {e}"}
-
-    # Multiple batches
-    chunks = [new_photo_paths[i:i + batch_size] for i in range(0, len(new_photo_paths), batch_size)]
-    print(f"[analyzer] Splitting {len(new_photo_paths)} photos into {len(chunks)} batches of max {batch_size}")
-
-    merged = None
-    for idx, chunk in enumerate(chunks):
-        offset = idx * batch_size
-        try:
-            result = _analyze_single_batch(chunk, profile_photo_paths, batch_offset=offset)
-        except Exception as e:
-            print(f"[analyzer] Batch {idx + 1} failed: {e}")
-            continue
-
-        if merged is None:
-            merged = result
-        else:
-            merged.setdefault("photo_recommendations", []).extend(result.get("photo_recommendations", []))
-            merged.setdefault("posting_order", []).extend(result.get("posting_order", []))
-            merged.setdefault("caption_ideas", []).extend(result.get("caption_ideas", []))
-            merged.setdefault("content_ideas", []).extend(result.get("content_ideas", []))
-
-    if merged is None:
-        return {"error": "All batches failed"}
-
-    return _dedupe_results(merged, total_new)

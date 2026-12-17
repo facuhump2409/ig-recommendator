@@ -5,9 +5,15 @@ services:
       dockerfile: backend/Dockerfile
     container_name: ig-editor-app
     ports:
-      - "8001:8001"
+      # Loopback only: remote access goes through Tailscale Serve (see README).
+      - "127.0.0.1:8001:8001"
     environment:
       OPENCLAW_TOKEN: ${OPENCLAW_TOKEN:?Set OPENCLAW_TOKEN}
+      OPENCLAW_AGENT: ${OPENCLAW_AGENT:-openclaw/ig-editor}
+      IG_FEED_MODEL: ${IG_FEED_MODEL:-github-copilot/gpt-6.3-astra}
+      OPENCLAW_PHOTOS_PER_CALL: ${OPENCLAW_PHOTOS_PER_CALL:-2}
+      OPENCLAW_IMAGE_SIDE: ${OPENCLAW_IMAGE_SIDE:-512}
+      OPENCLAW_MAX_CONCURRENCY: ${OPENCLAW_MAX_CONCURRENCY:-8}
     volumes:
       - ${IG_EDITOR_DATA_DIR:-./backend/data}:/app/data
       - ${HOME}/.config/instaloader:/root/.config/instaloader:ro

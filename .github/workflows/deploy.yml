@@ -12,8 +12,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    name: Backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ig-editor/backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -q
+
   verify:
     name: Build and verify on ARM64
+    needs: test
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     defaults:
@@ -40,7 +58,7 @@ jobs:
 
   publish:
     name: Mark the verified commit for deployment
-    needs: verify
+    needs: [test, verify]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

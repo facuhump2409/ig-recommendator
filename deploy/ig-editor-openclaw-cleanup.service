@@ -1,0 +1,9 @@
+[Unit]
+Description=Delete finished ig-editor OpenClaw sessions
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash %h/.local/share/ig-recommendator/openclaw-session-cleanup.sh ig-editor 300000
+TimeoutStartSec=15min
+Nice=10

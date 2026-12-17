@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import VibeSettings from '../components/VibeSettings.jsx'
 
 const SECTIONS = [
   { icon: '✅', label: 'Fortalezas', key: 'strengths' },
@@ -137,12 +138,13 @@ function HistoryList({ history, selected, onSelect }) {
   )
 }
 
-export default function ProfilePage() {
+export default function ProfilePage({ onVibeSaved }) {
   const [profile, setProfile] = useState(null)
   const [history, setHistory] = useState([])
   const [running, setRunning] = useState(false)
   const [selected, setSelected] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [refreshError, setRefreshError] = useState(null)
 
   useEffect(() => {
     const load = async () => {
@@ -156,6 +158,7 @@ export default function ProfilePage() {
         const histData = await histRes.json()
         setProfile(profData.profile)
         setRunning(profData.running)
+        setRefreshError(profData.error)
         setHistory(histData.history || [])
       } catch (e) {
         // silent
@@ -174,6 +177,7 @@ export default function ProfilePage() {
         const res = await fetch('/feed-profile')
         const data = await res.json()
         setRunning(data.running)
+        if (!data.running) setRefreshError(data.error)
         if (!data.running && data.profile) {
           setProfile(data.profile)
           const histRes = await fetch('/feed-profile-history')
@@ -197,32 +201,62 @@ export default function ProfilePage() {
     )
   }
 
-  if (!profile && !running) {
-    return (
-      <div className="flex flex-col items-center justify-center py-20 text-center">
-        <div className="text-5xl mb-4 opacity-40">🧠</div>
-        <p className="text-base-content/70 font-medium">Sin perfil del feed</p>
-        <p className="text-base-content/40 text-sm mt-1">Actualizá tu feed desde la pestaña Feed para generar el perfil</p>
-      </div>
-    )
+  const refresh = async () => {
+    setRefreshError(null)
+    try {
+      const res = await fetch('/feed-profile', { method: 'POST' })
+      if (!res.ok) throw new Error()
+      setRunning(true)
+    } catch {
+      setRefreshError('No se pudo iniciar la actualización')
+    }
   }
 
   return (
     <div className="space-y-4">
+      <VibeSettings onSaved={onVibeSaved} />
+
       {/* Header */}
-      <div>
-        <h2 className="text-2xl font-bold ig-gradient-text">Perfil del Feed</h2>
-        <p className="text-base-content/40 text-sm mt-0.5">
-          {selected
-            ? `Análisis del ${new Date(selected.created_at).toLocaleDateString('es-AR', { day: '2-digit', month: 'long', year: 'numeric' })}`
-            : 'Análisis actual de tu estética'}
-        </p>
-        {selected && (
-          <button onClick={() => setSelected(null)} className="text-xs text-primary mt-1 hover:underline">
-            ← Volver al actual
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold ig-gradient-text">Perfil del Feed</h2>
+          <p className="text-base-content/40 text-sm mt-0.5">
+            {selected
+              ? `Análisis del ${new Date(selected.created_at).toLocaleDateString('es-AR', { day: '2-digit', month: 'long', year: 'numeric' })}`
+              : profile
+              ? `Tu estética actual · ${profile._photo_count} fotos analizadas`
+              : 'Todavía no hay un perfil de tu feed'}
+          </p>
+          {selected && (
+            <button onClick={() => setSelected(null)} className="text-xs text-primary mt-1 hover:underline">
+              ← Volver al actual
+            </button>
+          )}
+        </div>
+        {!selected && (
+          <button onClick={refresh} disabled={running} className="btn btn-sm btn-outline shrink-0">
+            {running ? 'Actualizando...' : 'Actualizar perfil'}
           </button>
         )}
       </div>
+
+      {refreshError && !running && (
+        <div role="alert" className="alert alert-error text-sm">
+          <span>
+            No se pudo actualizar el perfil: {refreshError}
+            {profile && ' Se sigue usando el último perfil válido.'}
+          </span>
+        </div>
+      )}
+
+      {!profile && !running && (
+        <div className="glass-card p-6 text-center">
+          <div className="text-4xl mb-2 opacity-40">🧠</div>
+          <p className="text-sm text-base-content/50">
+            Actualizá tu feed desde la pestaña Feed y después tocá “Actualizar perfil”. Las recomendaciones lo necesitan para compararse con tu Instagram.
+          </p>
+        </div>
+      )}
 
       {/* Running indicator */}
       {running && !selected && (

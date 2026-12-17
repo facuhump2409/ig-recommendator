@@ -1,0 +1,9 @@
+[Unit]
+Description=Periodically delete finished ig-editor OpenClaw sessions
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=30min
+
+[Install]
+WantedBy=timers.target

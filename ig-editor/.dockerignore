@@ -6,3 +6,6 @@
 **/node_modules
 backend/data
 backend/static/dist
+backend/tests
+backend/requirements-dev.txt
+**/.pytest_cache

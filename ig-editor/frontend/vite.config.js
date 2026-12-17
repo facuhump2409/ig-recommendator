@@ -12,6 +12,7 @@ export default defineConfig({
       '/analyses': 'http://localhost:8001',
       '/feed-profile': 'http://localhost:8001',
       '/feed-profile-history': 'http://localhost:8001',
+      '/vibe': 'http://localhost:8001',
     }
   },
   build: {

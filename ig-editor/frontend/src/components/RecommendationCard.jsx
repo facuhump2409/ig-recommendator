@@ -27,6 +27,7 @@ function CopyButton({ text }) {
   return (
     <button
       onClick={copy}
+      aria-label="Copiar ajustes"
       className="shrink-0 text-xs px-2 py-1 rounded-lg bg-base-content/5 hover:bg-base-content/10 transition-colors text-base-content/40 hover:text-base-content"
     >
       {copied ? '✅' : '📋'}
@@ -61,7 +62,28 @@ function AdjustmentRow({ label, ig, value }) {
   )
 }
 
-export default function RecommendationCard({ rec, photo, photoUrl, index }) {
+const RELATION_STYLES = {
+  'encaja': { label: 'Encaja con tu feed', cls: 'badge-success' },
+  'se aleja a propósito': { label: 'Cambio buscado hacia tu vibe', cls: 'badge-info' },
+  'choca': { label: 'Choca con tu feed', cls: 'badge-warning' },
+}
+
+function SubScore({ label, value, reason }) {
+  return (
+    <div className="bg-base-content/5 rounded-xl p-2.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-xs text-base-content/50">{label}</span>
+        <span className="text-sm font-bold text-base-content">{value}</span>
+      </div>
+      <div className="w-full h-1 bg-base-content/10 rounded-full overflow-hidden mt-1 mb-1.5">
+        <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
+      </div>
+      {reason && <p className="text-xs text-base-content/60 leading-snug">{reason}</p>}
+    </div>
+  )
+}
+
+export default function RecommendationCard({ rec, photoUrl, index }) {
 
   const rs = rankStyles[rec.rank] ?? { badge: 'text-zinc-500 border-zinc-700/50 bg-zinc-700/10', label: `#${rec.rank}` }
 
@@ -89,11 +111,11 @@ export default function RecommendationCard({ rec, photo, photoUrl, index }) {
     >
       {/* Main row — photo + score + description */}
       <div className="flex gap-4 p-4">
-        {(photoUrl || photo) && (
+        {photoUrl && (
           <div className="relative shrink-0">
             <img
-              src={photoUrl || URL.createObjectURL(photo)}
-              alt={`Photo ${index + 1}`}
+              src={photoUrl}
+              alt={`Foto ${index + 1}`}
               className="w-20 h-20 object-cover rounded-xl"
             />
             {rec.rank != null && (
@@ -122,11 +144,27 @@ export default function RecommendationCard({ rec, photo, photoUrl, index }) {
           )}
 
           <p className="text-sm text-base-content/80 leading-snug">{rec.style_description}</p>
-          {rec.fit_notes && (
+          {rec.fit_notes && rec.vibe_fit == null && (
             <p className="text-xs text-base-content/40 mt-1 italic">{rec.fit_notes}</p>
           )}
         </div>
       </div>
+
+      {/* Rubric breakdown (analyses made with a saved vibe) */}
+      {rec.vibe_fit != null && (
+        <div className="px-4 pb-3 space-y-2">
+          {RELATION_STYLES[rec.feed_relation] && (
+            <span className={`badge badge-sm badge-outline ${RELATION_STYLES[rec.feed_relation].cls}`}>
+              {RELATION_STYLES[rec.feed_relation].label}
+            </span>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <SubScore label="🎯 Vibe objetivo" value={rec.vibe_fit} reason={rec.vibe_reason} />
+            <SubScore label="🧩 Tu feed actual" value={rec.feed_cohesion} reason={rec.feed_reason} />
+            <SubScore label="📷 Calidad" value={rec.quality} reason={rec.quality_reason} />
+          </div>
+        </div>
+      )}
 
       {/* Adjustments — always visible */}
       <div className="px-4 pb-3">
@@ -142,6 +180,9 @@ export default function RecommendationCard({ rec, photo, photoUrl, index }) {
           </div>
         ) : (
           <p className="text-xs text-base-content/30 italic py-1">Sin ajustes — publicar tal cual</p>
+        )}
+        {rec.adjustment_reason && (
+          <p className="text-xs text-base-content/50 mt-2 leading-snug">💡 {rec.adjustment_reason}</p>
         )}
       </div>
 

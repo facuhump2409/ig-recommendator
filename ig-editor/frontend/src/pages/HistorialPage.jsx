@@ -147,7 +147,10 @@ function AnalysisDetail({ detail, onBack, formatDate }) {
           <p className="text-base-content font-semibold text-sm truncate">
             {isStory ? '📱 ' : '📸 '}{detail.photo_count} foto{detail.photo_count !== 1 ? 's' : ''} · {isStory ? 'Story' : 'Feed'}
           </p>
-          <p className="text-xs text-base-content/40">{formatDate(detail.created_at)}</p>
+          <p className="text-xs text-base-content/40">
+            {formatDate(detail.created_at)}
+            {detail.result._meta?.policy_label && ` · Vibe: ${detail.result._meta.policy_label}`}
+          </p>
         </div>
       </div>
 
