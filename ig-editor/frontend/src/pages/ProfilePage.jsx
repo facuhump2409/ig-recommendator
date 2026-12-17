@@ -138,7 +138,7 @@ function HistoryList({ history, selected, onSelect }) {
   )
 }
 
-export default function ProfilePage({ onVibeSaved }) {
+export default function ProfilePage({ onVibeSaved, onProfileUpdated }) {
   const [profile, setProfile] = useState(null)
   const [history, setHistory] = useState([])
   const [running, setRunning] = useState(false)
@@ -180,6 +180,7 @@ export default function ProfilePage({ onVibeSaved }) {
         if (!data.running) setRefreshError(data.error)
         if (!data.running && data.profile) {
           setProfile(data.profile)
+          onProfileUpdated?.()
           const histRes = await fetch('/feed-profile-history')
           const histData = await histRes.json()
           setHistory(histData.history || [])

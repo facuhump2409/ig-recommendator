@@ -72,7 +72,8 @@ const STATUS_STYLES = {
   failed: 'ring-error',
 }
 
-function PhotoTile({ item, index, status, onRemove, disabled }) {
+function PhotoTile({ item, index, status: rawStatus, onRemove, disabled }) {
+  const status = rawStatus === 'pending' && !disabled ? undefined : rawStatus
   return (
     <div className={`relative aspect-square rounded-xl overflow-hidden bg-base-300 ring-2 ${STATUS_STYLES[status] ?? 'ring-transparent'}`}>
       <img src={item.preview} alt={`Foto ${index + 1}: ${item.name}`} className="w-full h-full object-cover" />
@@ -245,11 +246,9 @@ export default function AnalyzePage({ onAnalysisDone, onGoToProfile, vibeVersion
         if (!line) continue
         const event = JSON.parse(line)
         if (event.type === 'start') {
-          setStatuses(prev => {
-            const next = {}
-            for (let i = 1; i <= event.photo_count; i++) next[i] = event.reused.includes(i) ? 'done' : 'pending'
-            return previous ? { ...next } : next
-          })
+          const next = {}
+          for (let i = 1; i <= event.photo_count; i++) next[i] = event.reused.includes(i) ? 'done' : 'pending'
+          setStatuses(next)
         } else if (event.type === 'photo') {
           setStatuses(prev => ({ ...prev, [event.photo_index]: event.status }))
         } else if (event.type === 'synthesis') {
@@ -267,6 +266,7 @@ export default function AnalyzePage({ onAnalysisDone, onGoToProfile, vibeVersion
   const analyze = async ({ retry = false } = {}) => {
     if (items.length === 0 || items.length > limit) return
     const previous = retry ? results : null
+    const statusesBefore = statuses
     const controller = new AbortController()
     abortRef.current = controller
     setPhase('uploading')
@@ -287,9 +287,13 @@ export default function AnalyzePage({ onAnalysisDone, onGoToProfile, vibeVersion
       }
       onAnalysisDone?.()
     } catch (e) {
+      if (retry) {
+        setStatuses(statusesBefore)
+      } else {
+        setStatuses(prev => Object.fromEntries(Object.entries(prev).filter(([, st]) => st !== 'pending')))
+      }
       if (e.name === 'AbortError') {
         setNotice('Análisis cancelado.')
-        if (!retry) setStatuses({})
       } else if (e.code === 'no_vibe' || e.code === 'no_snapshot') {
         setError({ code: e.code, message: e.message })
       } else {
