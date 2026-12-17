@@ -1,0 +1,21 @@
+services:
+  ig-editor:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: ig-editor-app
+    ports:
+      - "8001:8001"
+    environment:
+      OPENCLAW_TOKEN: ${OPENCLAW_TOKEN:?Set OPENCLAW_TOKEN}
+    volumes:
+      - ${IG_EDITOR_DATA_DIR:-./backend/data}:/app/data
+      - ${HOME}/.config/instaloader:/root/.config/instaloader:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8001/"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped

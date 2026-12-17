@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for verified IG Editor commits
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target

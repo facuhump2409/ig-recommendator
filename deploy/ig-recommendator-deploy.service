@@ -1,0 +1,9 @@
+[Unit]
+Description=Deploy verified IG Editor commits with Docker Compose
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/ig-recommendator/deploy.env
+Environment="GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ConnectTimeout=10"
+ExecStart=/bin/bash %h/.local/share/ig-recommendator/deploy.sh %h/.local/share/ig-recommendator/repo
+TimeoutStartSec=20min

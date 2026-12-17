@@ -1,0 +1,59 @@
+name: Deploy IG Editor
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ig-editor-deploy
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build and verify on ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ig-editor
+    env:
+      OPENCLAW_TOKEN: ci-placeholder
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify the SPA, JavaScript and API
+        run: |
+          docker compose up --detach --build --wait --wait-timeout 60
+          base_url=http://127.0.0.1:8001
+          html=$(curl -fsS "$base_url/")
+          grep -Fq 'id="root"' <<< "$html"
+          asset=$(grep -oE '/assets/[^"]+\.js' <<< "$html")
+          curl -fsS -o /dev/null "$base_url$asset"
+          curl -fsS "$base_url/openapi.json" | jq -e '.paths | has("/analyze")'
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs
+
+  publish:
+    name: Mark the verified commit for deployment
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Advance the Pi deployment branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          if gh api --silent "$repo/git/ref/heads/deploy/pi"; then
+            gh api --silent --method PATCH "$repo/git/refs/heads/deploy/pi" \
+              -f sha="$GITHUB_SHA" -F force=false
+          else
+            gh api --silent --method POST "$repo/git/refs" \
+              -f ref=refs/heads/deploy/pi -f sha="$GITHUB_SHA"
+          fi
