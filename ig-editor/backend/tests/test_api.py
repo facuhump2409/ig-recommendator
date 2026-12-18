@@ -122,6 +122,22 @@ def test_retry_uses_original_vibe_even_after_settings_change(client, app_env, mo
     assert all("VIBE OBJETIVO: Cinematográfico / moody" in p for p in retry_fake.prompts)
 
 
+def test_old_snapshot_does_not_use_new_import_as_visual_reference(client, app_env, monkeypatch):
+    save_preset(client)
+    add_snapshot(app_env)
+    (app_env.CACHE_DIR / ".cache-id").write_text("new-import")
+    (app_env.CACHE_DIR / "photo.jpg").write_bytes(jpeg_bytes())
+    seen = []
+
+    async def fake_analyze(images, policy, snapshot, feed_paths, reused, on_event):
+        seen.append(feed_paths)
+        return {"complete": True}
+
+    monkeypatch.setattr(pipeline, "analyze_feed", fake_analyze)
+    read_stream(client.post("/analyze", files=files(1)))
+    assert seen == [[]]
+
+
 def test_incomplete_results_cannot_be_saved(client):
     response = client.post("/analyses", json={"result": {"complete": False}, "thumbnails": [], "type": "feed"})
     assert response.status_code == 409

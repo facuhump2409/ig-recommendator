@@ -103,6 +103,11 @@ def app_env(tmp_path, monkeypatch):
     for name in ("main",):
         sys.modules.pop(name, None)
     main = importlib.import_module("main")
+    conn = main.get_db()
+    conn.execute("DELETE FROM feed_profiles")
+    conn.execute("DELETE FROM vibe_policies")
+    conn.commit()
+    conn.close()
     return main
 
 

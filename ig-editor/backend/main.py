@@ -16,9 +16,11 @@ import io
 import asyncio
 from contextlib import asynccontextmanager
 import threading
+from zipfile import BadZipFile
 
-from scraper import scrape_profile, get_cached_images
-from analyzer import analyze_stories, analyze_feed_profile, get_feed_profile, is_valid_profile, FeedProfileError
+from scraper import get_cached_images
+from analyzer import analyze_stories, analyze_feed_profile, get_feed_profile, is_valid_profile, FeedProfileError, DEFAULT_PROFILE
+from import_instagram_export import import_export, ExportError
 import pipeline
 import vibe
 
@@ -96,6 +98,11 @@ def init_db():
     file_profile = get_feed_profile()
     if not has_snapshot and is_valid_profile(file_profile):
         _insert_snapshot(conn, file_profile)
+    elif not has_snapshot:
+        _insert_snapshot(conn, DEFAULT_PROFILE)
+    if vibe.get_active_policy(conn) is None:
+        preset = vibe.PRESETS["viajero_editorial"]
+        vibe.save_policy(conn, vibe.build_policy("viajero_editorial", "", preset))
     conn.commit()
     conn.close()
 
@@ -137,17 +144,20 @@ def get_snapshot(conn, snapshot_id: int | None = None) -> dict | None:
 init_db()
 
 
-def _run_feed_profile_bg():
+def _run_feed_profile_bg(lock_acquired=False):
     """Run feed profile analysis in a background thread."""
-    if not _feed_profile_lock.acquire(blocking=False):
+    if not lock_acquired and not _feed_profile_lock.acquire(blocking=False):
         return
     _feed_profile_status["running"] = True
     _feed_profile_status["error"] = None
     try:
-        photos = get_cached_images()
+        photos = get_cached_images(limit=None)
         if not photos:
             raise FeedProfileError("No hay fotos del feed. Actualizá el feed primero.")
         profile = analyze_feed_profile(photos)
+        marker = CACHE_DIR / ".cache-id"
+        if marker.exists():
+            profile["_cache_id"] = marker.read_text()
         conn = get_db()
         try:
             _insert_snapshot(conn, profile)
@@ -162,23 +172,39 @@ def _run_feed_profile_bg():
         _feed_profile_lock.release()
 
 
-@app.post("/scrape")
-async def scrape():
+@app.post("/import-instagram")
+async def import_instagram(archive: UploadFile = File(...)):
+    if archive.size is not None and archive.size > 250 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="El archivo supera el límite de 250 MB.")
+    if not _feed_profile_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="Ya se está actualizando el perfil.")
+    _feed_profile_status["running"] = True
+    _feed_profile_status["error"] = None
     try:
-        images = await asyncio.to_thread(scrape_profile)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-    # Auto-trigger feed profile analysis in background
-    threading.Thread(target=_run_feed_profile_bg, daemon=True).start()
-    return {"status": "ok", "count": len(images), "images": images, "feed_profile_started": True}
+        count = await asyncio.to_thread(import_export, archive.file)
+    except (BadZipFile, UnicodeError, ExportError) as exc:
+        _feed_profile_status["running"] = False
+        _feed_profile_lock.release()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        _feed_profile_status["running"] = False
+        _feed_profile_lock.release()
+        raise
+    finally:
+        await archive.close()
+    _thumb_cache.clear()
+    threading.Thread(target=_run_feed_profile_bg, kwargs={"lock_acquired": True}, daemon=True).start()
+    return {"status": "ok", "count": count}
 
 
 @app.post("/feed-profile")
 async def trigger_feed_profile():
     """Manually trigger feed profile analysis."""
-    if _feed_profile_status["running"]:
+    if not _feed_profile_lock.acquire(blocking=False):
         return {"status": "already_running"}
-    threading.Thread(target=_run_feed_profile_bg, daemon=True).start()
+    _feed_profile_status["running"] = True
+    _feed_profile_status["error"] = None
+    threading.Thread(target=_run_feed_profile_bg, kwargs={"lock_acquired": True}, daemon=True).start()
     return {"status": "started"}
 
 
@@ -354,7 +380,8 @@ async def analyze(
 
     images = await _read_uploads(photos, pipeline.MAX_FEED_PHOTOS, pipeline.ANALYSIS_SIDE)
     reused = _parse_reuse(reuse, len(images))
-    feed_paths = get_cached_images()
+    marker = CACHE_DIR / ".cache-id"
+    feed_paths = get_cached_images() if not marker.exists() or snapshot["profile"].get("_cache_id") == marker.read_text() else []
     queue: asyncio.Queue = asyncio.Queue()
 
     async def on_event(event: dict):
@@ -511,7 +538,7 @@ if static_path.exists():
     @app.get("/{full_path:path}")
     async def spa(full_path: str):
         # Don't intercept API routes
-        api_prefixes = ("scrape", "profile-cache", "analyze", "analyze-stories", "analyses", "feed-profile", "feed-profile-history", "vibe")
+        api_prefixes = ("import-instagram", "profile-cache", "analyze", "analyze-stories", "analyses", "feed-profile", "feed-profile-history", "vibe")
         if full_path.split("/")[0] in api_prefixes:
             raise HTTPException(status_code=404, detail="Not found")
         file = static_path / full_path

@@ -48,6 +48,7 @@ export default function App() {
   const [tab, setTab] = useState('feed')
   const [analyzeNotify, setAnalyzeNotify] = useState(false)
   const [vibeVersion, setVibeVersion] = useState(0)
+  const [profileVersion, setProfileVersion] = useState(0)
 
   const handleAnalysisDone = () => {
     if (tab !== 'analyze') setAnalyzeNotify(true)
@@ -112,9 +113,9 @@ export default function App() {
 
       {/* Content — all pages stay mounted so background work survives tab switches */}
       <main className="flex-1 max-w-xl mx-auto w-full px-4 py-5">
-        <div className={tab === 'feed' ? '' : 'hidden'}><FeedPage /></div>
+        <div className={tab === 'feed' ? '' : 'hidden'}><FeedPage onImported={() => setProfileVersion(v => v + 1)} /></div>
         <div className={tab === 'analyze' ? '' : 'hidden'}><AnalyzePage onAnalysisDone={handleAnalysisDone} onGoToProfile={() => switchTab('profile')} vibeVersion={vibeVersion} /></div>
-        <div className={tab === 'profile' ? '' : 'hidden'}><ProfilePage onVibeSaved={() => setVibeVersion(v => v + 1)} onProfileUpdated={() => setVibeVersion(v => v + 1)} /></div>
+        <div className={tab === 'profile' ? '' : 'hidden'}><ProfilePage profileVersion={profileVersion} onVibeSaved={() => setVibeVersion(v => v + 1)} onProfileUpdated={() => setVibeVersion(v => v + 1)} /></div>
         <div className={tab === 'historial' ? '' : 'hidden'}><HistorialPage /></div>
       </main>
     </div>

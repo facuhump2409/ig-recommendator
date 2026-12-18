@@ -30,6 +30,20 @@ def encode_image(path: str) -> str:
 
 FEED_PROFILE_PATH = Path("data/feed_profile.json")
 
+DEFAULT_PROFILE = {
+    "color_palette": "Azules y grises fríos, tonos tierra y dorados cálidos según el lugar y la luz.",
+    "mood": "Viajero, espontáneo y contemplativo, con retratos ambientales.",
+    "editing_style": "Colores variados y naturales; conviene equilibrar luces y sombras sin uniformar todas las escenas.",
+    "composition": "Alterna personas en contexto con paisajes, detalles y arquitectura.",
+    "themes": "Viajes, retratos, paisajes y arquitectura.",
+    "lighting": "Luz natural diversa, atardeceres y algunas escenas nocturnas.",
+    "strengths": "Variedad de lugares y momentos, con personas integradas al entorno.",
+    "weaknesses": "Algunas escenas tienen sombras profundas o altas luces exigentes.",
+    "overall_aesthetic": "Un diario visual de viajes que combina retratos y escenas del lugar. La luz cambia entre ambientes fríos, cálidos y nocturnos.",
+    "_photo_count": 20,
+    "_source": "initial_visual_review",
+}
+
 FEED_BATCH_PROMPT = """Analizá estas {count} fotos del feed de Instagram de @facuhump.
 Describí en detalle la estética del grupo. Respondé ÚNICAMENTE con JSON válido:
 
@@ -41,7 +55,8 @@ Describí en detalle la estética del grupo. Respondé ÚNICAMENTE con JSON vál
   "themes": "temas recurrentes: viajes, arquitectura, retratos, naturaleza, etc",
   "lighting": "tipo de iluminación predominante: natural, golden hour, flash, etc",
   "strengths": "qué funciona bien en estas fotos",
-  "weaknesses": "qué podría mejorar"
+  "weaknesses": "qué podría mejorar",
+  "overall_aesthetic": "resumen de 2-3 oraciones de la identidad visual del grupo"
 }}
 
 Respondé solo JSON."""
@@ -140,6 +155,8 @@ def analyze_feed_profile(photo_paths: list[str]) -> dict:
     analyzed = sum(n for r, n in outcomes if r is not None)
     if not batch_results:
         raise FeedProfileError("No se pudo analizar ninguna foto del feed")
+    if analyzed != len(photo_paths):
+        raise FeedProfileError("No se pudieron analizar todas las fotos del feed")
 
     if len(batch_results) == 1:
         profile = batch_results[0]

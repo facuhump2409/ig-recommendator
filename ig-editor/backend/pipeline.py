@@ -185,7 +185,9 @@ async def call_openclaw(content: list, max_tokens: int, model: str = FEED_MODEL,
 
 PERSONA = (
     "Sos el community manager personal de @facuhump, un hombre argentino. "
-    "Hablás en español rioplatense, directo y sin corporativismo."
+    "Hablás en español rioplatense, directo y sin corporativismo. "
+    "Su referencia inicial es un perfil masculino de viajes con estética cuidada; "
+    "priorizá siempre la vibe elegida y la evidencia visible, sin inventar detalles."
 )
 
 RUBRIC_TEXT = """RÚBRICA FIJA (usala igual en todas las fotos):
@@ -232,6 +234,7 @@ def photo_content(items: list[tuple[int, str]], policy: dict, snapshot: dict, fe
     content.append({"type": "text", "text": RUBRIC_TEXT + f"""
 
 Evaluá cada FOTO NUEVA por separado (photo_index {indices}) y recomendá ajustes de edición de Instagram específicos para cada una, que la acerquen a la vibe objetivo respetando lo que ya funciona en el feed.
+En retratos conservá tonos de piel naturales; en paisajes y arquitectura protegé el detalle de luces y sombras. Adaptá los ajustes a la luz de cada foto, sin forzar una misma temperatura.
 Respondé ÚNICAMENTE con JSON válido: {{"photos": [ ...un objeto por foto... ]}} donde cada objeto es:
 {PHOTO_SCHEMA}
 Ajustes en escala -100 a +100 (sharpness 0 a +100).

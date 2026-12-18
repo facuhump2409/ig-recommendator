@@ -49,10 +49,11 @@ function SlidingDots({ total, current }) {
   )
 }
 
-export default function FeedPage() {
+export default function FeedPage({ onImported }) {
   const [images, setImages] = useState([])
   const [loading, setLoading] = useState(false)
-  const [scraping, setScraping] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [imported, setImported] = useState(false)
   const [error, setError] = useState(null)
   const [current, setCurrent] = useState(0)
   const [fading, setFading] = useState(false)
@@ -71,21 +72,26 @@ export default function FeedPage() {
     }
   }
 
-  const scrape = async () => {
-    setScraping(true)
+  const importExport = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setImporting(true)
+    setImported(false)
     setError(null)
     try {
-      const res = await fetch('/scrape', { method: 'POST' })
+      const body = new FormData()
+      body.append('archive', file)
+      const res = await fetch('/import-instagram', { method: 'POST', body })
       const data = await res.json()
-      if (data.status === 'ok') {
-        await loadCache()
-      } else {
-        setError(data.detail || 'Error al scrapear')
-      }
+      if (!res.ok) throw new Error(data.detail || 'No se pudo importar el archivo')
+      await loadCache()
+      setImported(true)
+      onImported?.()
     } catch (e) {
-      setError('Error de conexión')
+      setError(e.message || 'Error de conexión')
     } finally {
-      setScraping(false)
+      setImporting(false)
     }
   }
 
@@ -125,15 +131,29 @@ export default function FeedPage() {
           <h2 className="text-2xl font-bold ig-gradient-text">Tu Feed</h2>
           <p className="text-base-content/50 text-sm mt-0.5">{images.length} fotos en cache</p>
         </div>
-        <button
-          onClick={scrape}
-          disabled={scraping}
-          className="btn btn-sm btn-primary text-white"
-        >
-          {scraping ? 'Actualizando...' : '↻ Actualizar Feed'}
-        </button>
+        <label className={`btn btn-sm btn-primary text-white ${importing ? 'btn-disabled' : ''}`}>
+          {importing ? 'Importando...' : 'Importar ZIP'}
+          <input type="file" accept=".zip,application/zip" className="hidden" disabled={importing} onChange={importExport} />
+        </label>
       </div>
 
+      <p className="text-xs text-base-content/50 mb-4">
+        Importá el ZIP HTML de Instagram. Las fotos del feed se guardan en la app y se envían a OpenClaw para analizar el perfil.
+      </p>
+      <details className="glass-card p-3 mb-4 text-xs text-base-content/60">
+        <summary className="cursor-pointer font-semibold">¿Cómo descargo mi información?</summary>
+        <ol className="list-decimal pl-5 mt-2 space-y-1">
+          <li>En Instagram, abrí Configuración y privacidad → Centro de cuentas.</li>
+          <li>Entrá en Tu información y permisos → Descargar tu información.</li>
+          <li>Elegí tu cuenta, descargar al dispositivo y las publicaciones; seleccioná formato HTML.</li>
+          <li>Cuando esté listo, descargá el ZIP e importalo acá sin descomprimirlo.</li>
+        </ol>
+      </details>
+      {imported && (
+        <div role="status" className="mb-4 p-3 bg-success/20 border border-success/30 rounded-xl text-sm">
+          Fotos importadas. Consultá el progreso y posibles errores en Perfil.
+        </div>
+      )}
       {error && (
         <div className="mb-4 p-3 bg-error/20 border border-error/30 rounded-xl text-error text-sm">
           {error}
@@ -150,7 +170,7 @@ export default function FeedPage() {
         <div className="flex flex-col items-center justify-center py-20 text-center">
           <div className="text-5xl mb-4 opacity-40">📷</div>
           <p className="text-base-content/70 font-medium">No hay fotos en cache</p>
-          <p className="text-base-content/40 text-sm mt-1">Tocá "Actualizar Feed" para traer tu perfil</p>
+          <p className="text-base-content/40 text-sm mt-1">Importá tu export HTML de Instagram para empezar</p>
         </div>
       ) : (
         /* Carousel */
