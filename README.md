@@ -57,7 +57,9 @@ To return feed analysis to the previous model, set `IG_FEED_MODEL=github-copilot
 
 ## Raspberry Pi deployment
 
-GitHub Actions runs the backend tests, then builds and verifies the app on ARM64 after each push to `master`. On success, it advances `deploy/pi`. A user-level systemd timer on the Pi checks that branch every minute and deploys a new commit with Docker Compose.
+GitHub Actions runs the backend and frontend tests, then builds and verifies the app on ARM64 after each push to `master`. On success, it advances `deploy/pi`. A user-level systemd timer on the Pi checks that branch every minute and deploys a new commit with Docker Compose.
+
+Dependabot pull requests targeting `master` are checked serially with the backend tests and ARM64 app build before being squash-merged. A scheduled scan also picks up existing open PRs and retries those that were blocked or changed during validation. Only same-repository Dependabot PRs are eligible; failing checks, conflicts, changed revisions, or branch protection can block a merge. GitHub's merge API cannot atomically verify the base SHA: if the base changes during the merge, the workflow reports the mismatch and does not dispatch deployment, but the merge itself must be reviewed. The merge job explicitly dispatches deployment because merges performed with `GITHUB_TOKEN` do not trigger the push workflow. Repository Actions settings must allow the workflow to request write permissions for contents and Actions; a failed deployment dispatch requires manually running **Deploy IG Editor**.
 
 On the Pi, use a user with Docker access and a configured `github-personal` SSH alias. Create `~/.config/ig-recommendator/deploy.env` with mode `0600` and set `OPENCLAW_TOKEN` and `IG_EDITOR_DATA_DIR` to the existing data directory's absolute path. From a checkout of this repository, install the deployment files:
 

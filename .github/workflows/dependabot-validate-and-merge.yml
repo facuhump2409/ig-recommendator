@@ -1,0 +1,109 @@
+name: Validate and merge Dependabot PR
+
+on:
+  workflow_call:
+    inputs:
+      pr:
+        required: true
+        type: number
+
+permissions: {}
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      head: ${{ steps.revision.outputs.head }}
+      base: ${{ steps.revision.outputs.base }}
+      tree: ${{ steps.revision.outputs.tree }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/pull/${{ inputs.pr }}/merge
+          fetch-depth: 2
+          persist-credentials: false
+      - id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          jq -e '.state == "open" and .draft == false and
+            .user.login == "dependabot[bot]" and
+            .head.repo.full_name == env.GITHUB_REPOSITORY and .base.ref == "master"' <<< "$pr" >/dev/null
+          head=$(jq -er '.head.sha' <<< "$pr")
+          base=$(jq -er '.base.sha' <<< "$pr")
+          test "$(git rev-parse HEAD^1)" = "$base"
+          test "$(git rev-parse HEAD^2)" = "$head"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Run backend tests
+        working-directory: ig-editor/backend
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+          python -m pytest -q
+      - name: Run frontend tests
+        working-directory: ig-editor/frontend
+        run: node --test test/*.test.js
+      - name: Build and verify the app
+        working-directory: ig-editor
+        env:
+          OPENCLAW_TOKEN: ci-placeholder
+        run: |
+          set -euo pipefail
+          docker compose up --detach --build --wait --wait-timeout 60
+          html=$(curl -fsS http://127.0.0.1:8001/)
+          grep -Fq 'id="root"' <<< "$html"
+          asset=$(grep -oE '/assets/[^"]+\.js' <<< "$html")
+          curl -fsS -o /dev/null "http://127.0.0.1:8001$asset"
+          curl -fsS http://127.0.0.1:8001/openapi.json | jq -e '.paths | has("/analyze")'
+      - name: Show container logs on failure
+        if: failure()
+        working-directory: ig-editor
+        env:
+          OPENCLAW_TOKEN: ci-placeholder
+        run: docker compose logs
+
+  merge:
+    needs: validate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+      actions: write
+    steps:
+      - name: Merge the validated revision and start deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ needs.validate.outputs.head }}
+          BASE_SHA: ${{ needs.validate.outputs.base }}
+          TREE_SHA: ${{ needs.validate.outputs.tree }}
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" '
+            .state == "open" and .draft == false and .mergeable == true and
+            .user.login == "dependabot[bot]" and
+            .head.repo.full_name == env.GITHUB_REPOSITORY and .base.ref == "master" and
+            .head.sha == $head and .base.sha == $base' <<< "$pr" >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)" = "$BASE_SHA"
+          result=$(gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/merge" \
+            -f sha="$HEAD_SHA" -f merge_method=squash)
+          merge_sha=$(jq -er 'select(.merged == true) | .sha' <<< "$result")
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$merge_sha")
+          if ! jq -e --arg base "$BASE_SHA" --arg tree "$TREE_SHA" \
+            '.parents[0].sha == $base and .tree.sha == $tree' <<< "$commit" >/dev/null; then
+            echo "::error::The merged commit differs from the validated revision. Review it before deploying."
+            exit 1
+          fi
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref master
