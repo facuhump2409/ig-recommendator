@@ -2,7 +2,7 @@
 
 The IG Editor app lives in [`ig-editor/`](ig-editor). Docker Compose builds the React frontend into the FastAPI image and serves both on `127.0.0.1:8001`.
 
-To run it locally, set `OPENCLAW_TOKEN` in `ig-editor/.env` and run `docker compose up --build` from `ig-editor/`. The container reaches OpenClaw at `host.docker.internal:18789`. Instagram sessions are read from `~/.config/instaloader` on the host.
+To run it locally, set `OPENCLAW_TOKEN` in `ig-editor/.env` and run `docker compose up --build` from `ig-editor/`. The container reaches OpenClaw at `host.docker.internal:18789`.
 
 To run the backend tests:
 
@@ -17,6 +17,16 @@ python -m pytest -q
 Feed recommendations are driven by two inputs: the target vibe saved in **Perfil** and the latest valid snapshot of the current Instagram feed. Analysis is blocked until both exist. Each result records the vibe, snapshot, rubric version, and model it used, so changing the vibe affects only later analyses. Retries reuse the original vibe and snapshot.
 
 Up to 10 photos are analyzed in parallel. Pairs of photos are scored independently against a fixed rubric: target-vibe fit (45%), technical quality (30%), and current-feed cohesion (25%). At the same time, one whole-set call views a numbered contact sheet of all photos to plan posting order, captions, and summary. The backend computes final scores, ranking, and inclusion deterministically. If some photos fail, the result is marked incomplete, is not saved, and can be retried without reanalyzing successful photos. Progress streams to the browser as NDJSON. The browser resizes photos to 1024 px before upload.
+
+### Import a private Instagram export
+
+In **Feed**, select **Importar ZIP** and choose an Instagram **HTML** export (up to 250 MB). The importer uses images referenced by the export's posts pages in their listed order, omitting exact duplicates and unreferenced media. It replaces the feed photo cache with metadata-stripped JPEGs in the configured data directory; the ZIP may be temporarily spooled during upload but is not retained. Captions and other account information are not imported. Keep the ZIP and data directory private.
+
+Importing automatically starts a feed-profile analysis of all imported images. Check progress or errors in **Perfil**; future recommendations use the new snapshot only after every image has been analyzed. If analysis fails, the last valid snapshot remains active and can be retried with **Actualizar perfil**. Creating a snapshot sends the imported images to the configured OpenClaw vision service.
+
+To obtain the ZIP, open Instagram → **Settings and privacy** → **Accounts Center** → **Your information and permissions** → **Download your information**. Choose the Instagram account, download information to your device, include posts/media, select HTML and request the download. When Instagram makes it available, download the ZIP without extracting it and import it in **Feed**. Menu names can vary by Instagram version.
+
+New installations start with an editable travel-editorial vibe and a text-only initial profile, based on a local AI analysis and manual review of the 16 unique post images in the supplied export. No exported photos or captions are bundled. Import the ZIP to add the actual feed images and replace that summary with a fresh AI snapshot; existing saved vibes and snapshots are never overwritten by the defaults.
 
 ### OpenClaw setup
 

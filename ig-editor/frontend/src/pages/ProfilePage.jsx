@@ -38,9 +38,10 @@ function ScoreRing({ score, size = 120 }) {
 }
 
 function ScoreChart({ history }) {
-  if (history.length < 2) return null
+  const scored = history.filter(item => Number.isFinite(item.score))
+  if (scored.length < 2) return null
 
-  const scores = history.map(h => h.score ?? 0)
+  const scores = scored.map(h => h.score)
   const min = Math.max(0, Math.min(...scores) - 10)
   const max = Math.min(100, Math.max(...scores) + 10)
   const range = max - min || 1
@@ -52,9 +53,9 @@ function ScoreChart({ history }) {
   const chartW = w - padX * 2
   const chartH = h - padY * 2
 
-  const points = history.map((item, i) => {
-    const x = padX + (i / (history.length - 1)) * chartW
-    const y = padY + chartH - ((((item.score ?? 0) - min) / range) * chartH)
+  const points = scored.map((item, i) => {
+    const x = padX + (i / (scored.length - 1)) * chartW
+    const y = padY + chartH - (((item.score - min) / range) * chartH)
     return { x, y, score: item.score, date: item.created_at }
   })
 
@@ -138,7 +139,7 @@ function HistoryList({ history, selected, onSelect }) {
   )
 }
 
-export default function ProfilePage({ onVibeSaved, onProfileUpdated }) {
+export default function ProfilePage({ onVibeSaved, onProfileUpdated, profileVersion }) {
   const [profile, setProfile] = useState(null)
   const [history, setHistory] = useState([])
   const [running, setRunning] = useState(false)
@@ -167,7 +168,7 @@ export default function ProfilePage({ onVibeSaved, onProfileUpdated }) {
       }
     }
     load()
-  }, [])
+  }, [profileVersion])
 
   // Poll while running
   useEffect(() => {
@@ -225,7 +226,11 @@ export default function ProfilePage({ onVibeSaved, onProfileUpdated }) {
             {selected
               ? `Análisis del ${new Date(selected.created_at).toLocaleDateString('es-AR', { day: '2-digit', month: 'long', year: 'numeric' })}`
               : profile
-              ? `Tu estética actual · ${profile._photo_count} fotos analizadas`
+              ? profile._source === 'initial_visual_review'
+                ? `Perfil inicial · revisión visual de ${profile._photo_count} fotos`
+                : profile._source === 'local_ai_reviewed'
+                ? `Perfil inicial · análisis local y revisión de ${profile._photo_count} fotos`
+                : `Tu estética actual · ${profile._photo_count} fotos analizadas`
               : 'Todavía no hay un perfil de tu feed'}
           </p>
           {selected && (
@@ -254,7 +259,7 @@ export default function ProfilePage({ onVibeSaved, onProfileUpdated }) {
         <div className="glass-card p-6 text-center">
           <div className="text-4xl mb-2 opacity-40">🧠</div>
           <p className="text-sm text-base-content/50">
-            Actualizá tu feed desde la pestaña Feed y después tocá “Actualizar perfil”. Las recomendaciones lo necesitan para compararse con tu Instagram.
+            Importá tu export de Instagram desde la pestaña Feed. Las recomendaciones necesitan el perfil para compararse con tu Instagram.
           </p>
         </div>
       )}

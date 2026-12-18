@@ -20,6 +20,14 @@ GUIDANCE_FIELDS = {
 }
 
 PRESETS = {
+    "viajero_editorial": {
+        "label": "Viajero editorial",
+        "target_mood": "Masculino, viajero y auténtico, con una estética cuidada pero espontánea.",
+        "target_palette": "Azules, grises y tonos tierra, con dorados naturales en escenas cálidas.",
+        "editing_guidelines": "Conservar colores naturales y tonos de piel; equilibrar sombras y altas luces según cada escena, con contraste moderado.",
+        "composition_guidelines": "Alternar retratos ambientales, arquitectura y paisajes; dar protagonismo al lugar sin perder al sujeto.",
+        "avoid": "Pieles artificiales, nieve o cielos quemados, sombras empastadas y saturación excesiva.",
+    },
     "calido_natural": {
         "label": "Cálido y natural",
         "target_mood": "Relajado, auténtico y luminoso, como un recuerdo de viaje bien contado.",

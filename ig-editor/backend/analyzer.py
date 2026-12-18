@@ -30,6 +30,22 @@ def encode_image(path: str) -> str:
 
 FEED_PROFILE_PATH = Path("data/feed_profile.json")
 
+DEFAULT_PROFILE = {
+    "color_palette": "Azules, grises y blancos fríos en paisajes nevados y arquitectura, junto con dorados y tonos tierra en escenas cálidas.",
+    "mood": "El perfil viajero combina escenas tranquilas y contemplativas con actividades al aire libre y momentos espontáneos.",
+    "editing_style": "Ajustá luces, sombras y temperatura según cada escena, con colores naturales y sin asumir qué edición se aplicó originalmente.",
+    "composition": "Las imágenes muestran una variedad de composiciones que destacan a las personas y los lugares. Las personas aparecen en escenas de esquí, en entornos costeros, en escenas históricas y en entornos urbanos con luces dramáticas.",
+    "themes": "Viajes, esquí y montañas, retratos, escenas costeras, comida, monumentos y arquitectura nocturna.",
+    "lighting": "La variedad de iluminación incluye luz natural en entornos nevados y costeros, atardeceres cálidos y escenas nocturnas con luces intensas.",
+    "strengths": "La variedad de paisajes, retratos y arquitectura aporta diversidad al relato visual.",
+    "weaknesses": "Las escenas con nieve clara o retratos a contraluz pueden requerir especial cuidado para conservar detalle en luces y sombras.",
+    "overall_aesthetic": "El conjunto de imágenes muestra una variedad de escenas viajeras que capturan el espíritu de la aventura y la belleza natural. Desde escenas de esquí nevadas hasta monumentos históricos con luz dramática, cada imagen refleja la diversidad y el encanto de los viajes.",
+    "recommendations": "Reducí las altas luces cuando la nieve o el cielo pierdan detalle, levantá suavemente las sombras de los retratos a contraluz y conservá tonos de piel naturales. Adaptá la temperatura y la saturación a la luz de cada foto.",
+    "_photo_count": 16,
+    "_source": "local_ai_reviewed",
+    "_model": "mlx-community/Qwen2.5-VL-3B-Instruct-4bit",
+}
+
 FEED_BATCH_PROMPT = """Analizá estas {count} fotos del feed de Instagram de @facuhump.
 Describí en detalle la estética del grupo. Respondé ÚNICAMENTE con JSON válido:
 
@@ -41,7 +57,8 @@ Describí en detalle la estética del grupo. Respondé ÚNICAMENTE con JSON vál
   "themes": "temas recurrentes: viajes, arquitectura, retratos, naturaleza, etc",
   "lighting": "tipo de iluminación predominante: natural, golden hour, flash, etc",
   "strengths": "qué funciona bien en estas fotos",
-  "weaknesses": "qué podría mejorar"
+  "weaknesses": "qué podría mejorar",
+  "overall_aesthetic": "resumen de 2-3 oraciones de la identidad visual del grupo"
 }}
 
 Respondé solo JSON."""
@@ -140,6 +157,8 @@ def analyze_feed_profile(photo_paths: list[str]) -> dict:
     analyzed = sum(n for r, n in outcomes if r is not None)
     if not batch_results:
         raise FeedProfileError("No se pudo analizar ninguna foto del feed")
+    if analyzed != len(photo_paths):
+        raise FeedProfileError("No se pudieron analizar todas las fotos del feed")
 
     if len(batch_results) == 1:
         profile = batch_results[0]

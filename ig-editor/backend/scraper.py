@@ -46,7 +46,9 @@ def scrape_profile() -> list[str]:
     return [str(p) for p in images]
 
 
-def get_cached_images() -> list[str]:
+def get_cached_images(limit: int | None = 24) -> list[str]:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    images = sorted(CACHE_DIR.glob("*.jpg"), reverse=True)[:24]
+    images = sorted(CACHE_DIR.glob("*.jpg"), reverse=True)
+    if limit is not None:
+        images = images[:limit]
     return [str(p) for p in images]

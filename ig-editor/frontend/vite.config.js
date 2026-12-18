@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '/scrape': 'http://localhost:8001',
+      '/import-instagram': 'http://localhost:8001',
       '/analyze': 'http://localhost:8001',
       '/analyze-stories': 'http://localhost:8001',
       '/profile-cache': 'http://localhost:8001',
