@@ -1,5 +1,6 @@
 """Import feed photos from a private Instagram HTML export into the local cache."""
 import io
+import hashlib
 import re
 import tempfile
 from html.parser import HTMLParser
@@ -44,6 +45,8 @@ def import_export(archive, cache_dir: Path = CACHE_DIR) -> int:
         )
         if not pages:
             raise ExportError("No se encontró la página de publicaciones del export HTML.")
+        numbered_pages = [page for page in pages if POSTS_PAGE.fullmatch(page.filename).group(1) is not None]
+        pages = numbered_pages or pages
         names = set()
         images = []
         for page in pages:
@@ -55,16 +58,13 @@ def import_export(archive, cache_dir: Path = CACHE_DIR) -> int:
                 if name not in names:
                     names.add(name)
                     images.append(name)
-        for info in export.infolist():
-            if POST_IMAGE.fullmatch(info.filename) and info.filename not in names:
-                names.add(info.filename)
-                images.append(info.filename)
         if not images:
             raise ExportError("No se encontraron fotos de publicaciones en el export.")
 
         with tempfile.TemporaryDirectory(prefix=".instagram-import-", dir=cache_dir.parent) as tmp:
             stage = Path(tmp) / "new"
             stage.mkdir(mode=0o700)
+            hashes = set()
             for index, name in enumerate(images):
                 try:
                     info = export.getinfo(name)
@@ -75,7 +75,13 @@ def import_export(archive, cache_dir: Path = CACHE_DIR) -> int:
                 try:
                     with Image.open(io.BytesIO(export.read(info))) as image:
                         image = ImageOps.exif_transpose(image).convert("RGB")
-                        image.save(stage / f"{len(images) - index:08}.jpg", format="JPEG")
+                        output = stage / f"{len(images) - index:08}.jpg"
+                        image.save(output, format="JPEG")
+                        digest = hashlib.sha256(output.read_bytes()).digest()
+                        if digest in hashes:
+                            output.unlink()
+                        else:
+                            hashes.add(digest)
                 except (OSError, ValueError, Image.DecompressionBombError) as exc:
                     raise ExportError("No se pudo leer una foto del export.") from exc
 
@@ -90,4 +96,4 @@ def import_export(archive, cache_dir: Path = CACHE_DIR) -> int:
                 if had_cache:
                     backup.rename(cache_dir)
                 raise
-    return len(images)
+    return len(hashes)

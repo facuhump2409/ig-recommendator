@@ -20,13 +20,13 @@ Up to 10 photos are analyzed in parallel. Pairs of photos are scored independent
 
 ### Import a private Instagram export
 
-In **Feed**, select **Importar ZIP** and choose an Instagram **HTML** export (up to 250 MB). The importer reads every image in the export's `media/posts` folder, using the posts pages to order referenced images. It replaces the feed photo cache with metadata-stripped JPEGs in the configured data directory; the ZIP may be temporarily spooled during upload but is not retained. Captions and other account information are not imported. Keep the ZIP and data directory private.
+In **Feed**, select **Importar ZIP** and choose an Instagram **HTML** export (up to 250 MB). The importer uses images referenced by the export's posts pages in their listed order, omitting exact duplicates and unreferenced media. It replaces the feed photo cache with metadata-stripped JPEGs in the configured data directory; the ZIP may be temporarily spooled during upload but is not retained. Captions and other account information are not imported. Keep the ZIP and data directory private.
 
 Importing automatically starts a feed-profile analysis of all imported images. Check progress or errors in **Perfil**; future recommendations use the new snapshot only after every image has been analyzed. If analysis fails, the last valid snapshot remains active and can be retried with **Actualizar perfil**. Creating a snapshot sends the imported images to the configured OpenClaw vision service.
 
 To obtain the ZIP, open Instagram → **Settings and privacy** → **Accounts Center** → **Your information and permissions** → **Download your information**. Choose the Instagram account, download information to your device, include posts/media, select HTML and request the download. When Instagram makes it available, download the ZIP without extracting it and import it in **Feed**. Menu names can vary by Instagram version.
 
-New installations start with an editable travel-editorial vibe and a text-only initial profile, based on a manual visual review of all 20 post images in the supplied export (including repeated images). No exported photos or captions are bundled. Import the ZIP to add the actual feed images and replace that summary with a fresh AI snapshot; existing saved vibes and snapshots are never overwritten by the defaults.
+New installations start with an editable travel-editorial vibe and a text-only initial profile, based on a local AI analysis and manual review of the 16 unique post images in the supplied export. No exported photos or captions are bundled. Import the ZIP to add the actual feed images and replace that summary with a fresh AI snapshot; existing saved vibes and snapshots are never overwritten by the defaults.
 
 ### OpenClaw setup
 
