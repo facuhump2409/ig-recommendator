@@ -1,0 +1,53 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [master]
+  push:
+    branches: [master]
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependabot-automerge
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    if: github.event_name != 'pull_request_target' || github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.prs.outputs.prs }}
+    steps:
+      - id: prs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prs=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+            | jq -c '[.[][] | select(.user.login == "dependabot[bot]" and
+                .head.repo.full_name == env.GITHUB_REPOSITORY and
+                .base.ref == "master" and .draft == false) | .number] | unique')
+          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+
+  validate-and-merge:
+    needs: discover
+    if: needs.discover.outputs.prs != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        pr: ${{ fromJSON(needs.discover.outputs.prs) }}
+    permissions:
+      contents: write
+      pull-requests: read
+      actions: write
+    uses: ./.github/workflows/dependabot-validate-and-merge.yml
+    with:
+      pr: ${{ matrix.pr }}
