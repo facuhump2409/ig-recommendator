@@ -23,8 +23,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: refs/pull/${{ inputs.pr }}/merge
-          fetch-depth: 2
+          ref: refs/pull/${{ inputs.pr }}/head
+          fetch-depth: 0
           persist-credentials: false
       - id: revision
         env:
@@ -37,12 +37,19 @@ jobs:
             .user.login == "dependabot[bot]" and
             .head.repo.full_name == env.GITHUB_REPOSITORY and .base.ref == "master"' <<< "$pr" >/dev/null
           head=$(jq -er '.head.sha' <<< "$pr")
-          base=$(jq -er '.base.sha' <<< "$pr")
-          test "$(git rev-parse HEAD^1)" = "$base"
-          test "$(git rev-parse HEAD^2)" = "$head"
+          base=$(git rev-parse refs/remotes/origin/master)
+          current_base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)
+          if [ "$(git rev-parse HEAD)" != "$head" ] || [ "$base" != "$current_base" ]; then
+            echo "::error::The PR head or master changed during checkout; retry validation."
+            exit 1
+          fi
+          git checkout --detach "$base"
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            merge --no-ff --no-commit "$head"
           echo "head=$head" >> "$GITHUB_OUTPUT"
           echo "base=$base" >> "$GITHUB_OUTPUT"
-          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
@@ -91,11 +98,11 @@ jobs:
         run: |
           set -euo pipefail
           pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
-          jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" '
+          jq -e --arg head "$HEAD_SHA" '
             .state == "open" and .draft == false and .mergeable == true and
             .user.login == "dependabot[bot]" and
             .head.repo.full_name == env.GITHUB_REPOSITORY and .base.ref == "master" and
-            .head.sha == $head and .base.sha == $base' <<< "$pr" >/dev/null
+            .head.sha == $head' <<< "$pr" >/dev/null
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)" = "$BASE_SHA"
           result=$(gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/merge" \
             -f sha="$HEAD_SHA" -f merge_method=squash)
