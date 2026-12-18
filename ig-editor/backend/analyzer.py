@@ -31,15 +31,16 @@ def encode_image(path: str) -> str:
 FEED_PROFILE_PATH = Path("data/feed_profile.json")
 
 DEFAULT_PROFILE = {
-    "color_palette": "Azules y grises fríos, tonos tierra y dorados cálidos según el lugar y la luz.",
-    "mood": "Viajero, espontáneo y contemplativo, con retratos ambientales.",
-    "editing_style": "Colores variados y naturales; conviene equilibrar luces y sombras sin uniformar todas las escenas.",
-    "composition": "Alterna personas en contexto con paisajes, detalles y arquitectura.",
-    "themes": "Viajes, retratos, paisajes y arquitectura.",
-    "lighting": "Luz natural diversa, atardeceres y algunas escenas nocturnas.",
-    "strengths": "Variedad de lugares y momentos, con personas integradas al entorno.",
-    "weaknesses": "Algunas escenas tienen sombras profundas o altas luces exigentes.",
-    "overall_aesthetic": "Un diario visual de viajes que combina retratos y escenas del lugar. La luz cambia entre ambientes fríos, cálidos y nocturnos.",
+    "color_palette": "Azules, grises y blancos fríos en nieve y arquitectura; dorados y tonos tierra en escenas cálidas. Hay acentos intensos aislados.",
+    "mood": "Viajero, masculino y espontáneo, con momentos contemplativos y otros más activos.",
+    "editing_style": "La luz y el contraste varían entre escenas. Conviene mantener una edición natural y adaptar el balance de blancos a cada imagen; no se puede identificar un filtro concreto con certeza.",
+    "composition": "Alterna retratos ambientales con paisajes, arquitectura y detalles del viaje. En varios retratos el lugar aporta contexto sin dejar de destacar al sujeto.",
+    "themes": "Viajes, retratos, paisajes, arquitectura, actividades al aire libre y detalles cotidianos.",
+    "lighting": "Luz natural fría, atardeceres cálidos y escenas nocturnas. Algunas fotos tienen contraluces fuertes o sombras profundas.",
+    "strengths": "Variedad de lugares y momentos, retratos integrados al entorno y una mezcla de escenas amplias y detalles que cuentan un viaje.",
+    "weaknesses": "Las sombras profundas pueden ocultar al sujeto, y las altas luces de nieve o cielo necesitan control. La mezcla de luces frías y cálidas requiere ajustes individuales para que el conjunto sea coherente.",
+    "overall_aesthetic": "Un diario visual de viajes con retratos masculinos, paisajes y arquitectura, entre escenas frías, atardeceres cálidos y algunas imágenes nocturnas. La identidad funciona mejor si conserva la luz y los colores naturales de cada lugar.",
+    "recommendations": "En contraluces, levantá sombras con moderación sin aclarar el fondo de más. En nieve y cielos, recuperá altas luces y conservá blancos neutros. En retratos, protegé tonos de piel y evitá saturación o calidez excesivas. En escenas nocturnas, conservá profundidad sin empastar sombras ni exagerar la nitidez. Alterná retratos ambientales y vistas del lugar para mantener variedad.",
     "_photo_count": 20,
     "_source": "initial_visual_review",
 }
